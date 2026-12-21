@@ -1,0 +1,143 @@
+"""MCP over HTTP (JSON-RPC): the tool registry, argument validation, scope checks and audit of control calls."""
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any, Callable, Dict, List, NamedTuple, Optional
+
+from . import __version__, pool
+from .audit import Audit, redact
+from .config import Config, ConfigError
+from .litellm_api import EngineError, Proxy, ProxyError
+
+
+class Tool(NamedTuple):
+    name: str
+    scope: str  # read | control
+    fn: Callable[["App", Dict[str, Any]], Any]
+    description: str
+    properties: Dict[str, Any]
+    required: List[str]
+    annotations: Dict[str, Any]
+
+
+def validate(tool: Tool, args: Any) -> Dict[str, Any]:
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be an object")
+    for k in args:
+        if k not in tool.properties:
+            raise ValueError(f"unknown argument: {k}")
+    for k in tool.required:
+        if k not in args:
+            raise ValueError(f"missing argument: {k}")
+    types = {"string": str, "integer": int, "boolean": bool, "number": (int, float)}
+    for k, v in args.items():
+        p = tool.properties[k]
+        t = p["type"]
+        if not isinstance(v, types[t]) or (t in ("integer", "number") and isinstance(v, bool)):
+            raise ValueError(f"{k} must be a {t}")
+        if "enum" in p and v not in p["enum"]:
+            raise ValueError(f"{k} must be one of: " + ", ".join(p["enum"]))
+        if t == "integer" and not p.get("minimum", -10**9) <= v <= p.get("maximum", 10**9):
+            raise ValueError(f"{k} must be between {p.get('minimum')} and {p.get('maximum')}")
+        if t == "string" and len(v) > p.get("maxLength", 200):
+            raise ValueError(f"{k} is too long")
+    return args
+
+
+class App:
+    def __init__(self, cfg: Config, proxy: Proxy, audit: Audit):
+        self.cfg, self.proxy, self.audit = cfg, proxy, audit
+
+
+def _t(name, fn, desc, props=None, required=None, scope="read", **ann):
+    return Tool(name, scope, fn, desc, props or {}, required or [], ann)
+
+
+TOOLS: List[Tool] = [
+    _t("get_pool", lambda a, g: pool.get_pool(a.cfg, a.proxy, g.get("group")),
+       "The current pool: every model group with its deployments (id, api_base and registered host, configured weight and share, max parallel "
+       "requests, timeouts, capability flags, whether it is stored in the database or defined in config.yaml), warnings per group, and a "
+       "one-line summary of routing, retry and session-affinity settings. 'managed' says whether this tool may change the group. Weights are "
+       "configured values, not live health or traffic.",
+       {"group": {"type": "string", "description": "Only this group (model_name)."}}),
+    _t("get_deployment", lambda a, g: pool.get_deployment(a.cfg, a.proxy, g["id"]),
+       "One deployment in full, with the other deployments in its group. id is model_info.id from get_pool.",
+       {"id": {"type": "string"}}, ["id"]),
+    _t("list_hosts", lambda a, g: pool.list_hosts(a.cfg, a.proxy),
+       "The host registry (the only api_base values this tool may ever point a deployment at), which deployments use each host, "
+       "deployments whose api_base is not in the registry, and the groups this tool is allowed to manage."),
+    _t("check_pool", lambda a, g: pool.check_pool(a.cfg, a.proxy, g.get("group"), g.get("chat", "active")),
+       "Verify without changing anything: each engine is asked directly (/models) whether it serves the model the deployment declares, and, "
+       "with a test key configured, one tiny chat pinned to each deployment's id must come back from that deployment. chat: none, active "
+       "(deployments with weight above 0, the default) or all (also drained ones). Without group it checks every managed group.",
+       {"group": {"type": "string"}, "chat": {"type": "string", "enum": ["none", "active", "all"]}}),
+    _t("get_audit_log", lambda a, g: {"entries": a.audit.tail(g.get("limit", 50), g.get("tool"), g.get("token"))},
+       "Recent audited calls (control calls and rejected logins), newest first: time, token name, tool, arguments, result.",
+       {"limit": {"type": "integer", "minimum": 1, "maximum": 200}, "tool": {"type": "string"}, "token": {"type": "string"}}),
+]
+TOOLS_BY_NAME = {t.name: t for t in TOOLS}
+
+INSTRUCTIONS = (
+    "Manage which engines and models are in a LiteLLM proxy's pools. This version is read-only: look at the pool (get_pool), one deployment "
+    "(get_deployment), the host registry (list_hosts) and verify it (check_pool). Weights are configured values; for live health and traffic "
+    "use hermes-stats-dash. Deployment ids (model_info.id) are the stable names for deployments. Never ask for or expect credentials: none "
+    "are ever returned.")
+
+
+def _tool_list(scope: str) -> List[Dict[str, Any]]:
+    out = []
+    for t in TOOLS:
+        if t.scope == "control" and scope != "control":
+            continue
+        out.append({"name": t.name, "description": t.description,
+                    "inputSchema": {"type": "object", "properties": t.properties, "required": t.required, "additionalProperties": False},
+                    "annotations": {"readOnlyHint": t.scope == "read", **t.annotations}})
+    return out
+
+
+def handle(app: App, msg: Any, token_name: str, scope: str) -> Optional[Dict[str, Any]]:
+    """One JSON-RPC message -> response dict, or None for a notification."""
+    if not isinstance(msg, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}
+    mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+    if mid is None:
+        return None
+
+    def ok(r):
+        return {"jsonrpc": "2.0", "id": mid, "result": r}
+
+    def err(code, text):
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": text}}
+
+    if method == "initialize":
+        return ok({"protocolVersion": params.get("protocolVersion", "2025-03-26") if isinstance(params, dict) else "2025-03-26",
+                   "capabilities": {"tools": {}}, "serverInfo": {"name": "litellm-pc-mcp", "version": __version__},
+                   "instructions": INSTRUCTIONS})
+    if method == "ping":
+        return ok({})
+    if method == "tools/list":
+        return ok({"tools": _tool_list(scope)})
+    if method == "tools/call":
+        if not isinstance(params, dict):
+            return err(-32602, "invalid params")
+        name, args = params.get("name"), params.get("arguments") or {}
+        tool = TOOLS_BY_NAME.get(name) if isinstance(name, str) else None
+        if tool is None:
+            return err(-32602, "unknown tool")
+        if tool.scope == "control" and scope != "control":
+            return err(-32602, "this token is read-only")
+        bad, res = False, None
+        try:
+            res = tool.fn(app, validate(tool, args))
+        except ValueError as e:
+            bad, res = True, {"error": str(e)}
+        except (ProxyError, EngineError, ConfigError) as e:
+            bad, res = True, {"error": str(e)}
+        except Exception as e:  # never leak internals; the type name is enough to find it in the service log
+            print(f"tool {name} failed: {type(e).__name__}", file=sys.stderr)
+            bad, res = True, {"error": "internal error"}
+        if tool.scope == "control":
+            app.audit.write(token=token_name, tool=name, args=redact(args), result="error: " + res["error"] if bad else "ok")
+        return ok({"content": [{"type": "text", "text": json.dumps(res, indent=1, default=str)}], "isError": bad})
+    return err(-32601, "method not found")

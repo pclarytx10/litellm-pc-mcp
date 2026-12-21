@@ -1,0 +1,13 @@
+{
+  "litellm_url": "http://127.0.0.1:8080",
+  "admin_key_file": "~/litellm-pc-mcp/admin.key",
+  "test_key_file": "~/litellm-pc-mcp/test.key",
+  "state_dir": "~/litellm-pc-mcp",
+  "listen_host": "127.0.0.1",
+  "listen_port": 8091,
+  "groups": ["model-a"],
+  "hosts": {
+    "host-a": {"api_base": "http://host-a:8081/v1", "note": "placeholder: first engine host"},
+    "host-b": {"api_base": "http://host-b:8081/v1", "note": "placeholder: second engine host"}
+  }
+}

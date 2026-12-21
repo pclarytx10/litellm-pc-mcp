@@ -1,0 +1,10 @@
+# never commit credentials, runtime state, or this box's real hosts
+config.json
+*.key
+tokens.json
+audit.jsonl
+backups/
+*.log
+__pycache__/
+.DS_Store
+.claude/

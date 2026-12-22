@@ -2,7 +2,7 @@
 
     LPM_SCRATCH_CONFIG=~/scratch/config.json LPM_SCRATCH_MODEL=<model id> python3 -m unittest -v tests.scratch
 
-The scratch config needs: a second proxy with its own empty database and store_model_in_db on; a test_key_file; its own
+The scratch config needs: a second proxy with its own empty database and store_model_in_db on; a test_key_file (a key listing the group and both ids, <host>-<group>); its own
 state_dir; groups starting with "zz_" (the first is used); two hosts (one engine under two addresses will do). If the
 hosts serve different models, set LPM_SCRATCH_MODEL to "host-a=model,host-b=other". Every test adds its own deployments and deletes everything in the group afterwards."""
 import os

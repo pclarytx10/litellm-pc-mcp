@@ -20,7 +20,7 @@ Read this before touching a machine. It is a procedure with stops, not a script 
 4. **[ASK]** Run in the foreground first, call `check_pool` and `get_pool`, then install a service unit.
 5. Tokens: `read` for agents that only look, `control` only where changes are intended, and only after the transport question below is settled.
 6. **[ASK]** Before the first control token: the service speaks plain HTTP. Either the human confirms the network is trusted, or TLS goes in front.
-7. **[ASK]** Before the first change on a production proxy: run the scratch-proxy tests (`tests/scratch.py`), configure a `test_key_file` (without it a change is only "not confirmed"), and set `group_aliases` to match existing deployment ids.
+7. **[ASK]** Before the first change on a production proxy: run the scratch-proxy tests (`tests/scratch.py`), configure a `test_key_file` (without it a change is only "not confirmed"; the key's model list needs each group and every deployment id, see the README), and set `group_aliases` to match existing deployment ids.
 
 ## Changing the pool
 

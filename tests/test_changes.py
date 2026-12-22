@@ -40,6 +40,11 @@ class RunTests(ChangeEnv):
         for secret in (BACKEND_SECRET, ADMIN, TESTKEY, "model-info-secret"):
             self.assertNotIn(secret, text + json.dumps(out))
 
+    def test_forbidden_pinned_chat_says_why(self):
+        self.proxy_srv.chat_status["host-a-m"] = 403
+        out = self.set_weight("host-a-m", 5)
+        self.assertIn("must allow this deployment id", out["verification"]["checks"][0]["problems"][0])
+
     def test_no_test_key_is_not_confirmed(self):
         self.ch = Changer(self.make_cfg(test_key_file=None), self.proxy)
         self.assertEqual(self.set_weight("host-a-m", 5)["verification"]["status"], "not confirmed")

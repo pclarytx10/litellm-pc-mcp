@@ -137,7 +137,8 @@ def _check_one(cfg: Config, d: Dict[str, Any], chat_mode: str, test_key: Optiona
         c = proxy.chat(d["id"], test_key)
         res["chat"] = c
         if not c["ok"]:
-            res["problems"].append("pinned chat through the proxy failed: " + str(c.get("error")))
+            hint = " (the test key must allow this deployment id as a model, not only its group)" if c.get("status") == 403 else ""
+            res["problems"].append("pinned chat through the proxy failed: " + str(c.get("error")) + hint)
         elif c.get("served_by") != d["id"]:
             res["problems"].append(f"pinned chat was served by {c.get('served_by')!r}, not this deployment")
     elif do_chat:

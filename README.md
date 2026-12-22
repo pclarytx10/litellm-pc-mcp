@@ -55,7 +55,7 @@ python3 -m litellm_pc_mcp                                # listens on 127.0.0.1:
 ```
 
 - **Admin key.** `admin_key_file` holds one proxy-admin credential, readable only by the service user (the tool refuses a file that group or others can read). A dedicated admin virtual key is preferable to the master key if your LiteLLM allows one with the needed model routes; this has not been verified.
-- **Test key.** `test_key_file` is optional: a virtual key allowed to call the managed groups, used only for the pinned chat in `check_pool`. Without it, `check_pool` still checks every engine and says chat checks were skipped. Never use the admin key here.
+- **Test key.** `test_key_file` is optional: a virtual key used only for pinned chats (`check_pool` and the verification after a change). Its model list must hold each managed group **and every deployment id** (`<host>-<group or alias>` for every registry host, plus any existing ids): LiteLLM answers 403 to a chat pinned to an id the key does not list, even if it allows the group (seen on 1.113.1). Without it, `check_pool` still checks every engine and says chat checks were skipped. Never use the admin key here.
 - **Host registry.** `hosts` lists the only `api_base` values deployments may use. Optional per-host `api_key_file` is for engines that check a key; it is never returned.
 - **Port.** 8091 is the default so it does not collide with the proxy (8080), a telemetry collector (8082) or inference-control's status page (8090).
 

@@ -66,6 +66,18 @@ class Proxy:
             raise ProxyError("bad_response", "/model/info has an unexpected shape")
         return [m for m in d["data"] if isinstance(m, dict)]
 
+    # Model management: database-stored deployments only (the proxy refuses entries defined in config.yaml). Request bodies
+    # carry backend keys and replies may carry (encrypted) parameters, so neither is ever returned or put in an error.
+    # An "unreachable" error on a write means the outcome is unknown: re-read the pool before retrying.
+    def model_new(self, model_name: str, litellm_params: Dict[str, Any], model_info: Dict[str, Any]) -> None:
+        self._call("POST", "/model/new", {"model_name": model_name, "litellm_params": litellm_params, "model_info": model_info})
+
+    def model_update(self, dep_id: str, litellm_params: Dict[str, Any]) -> None:
+        self._call("POST", "/model/update", {"model_info": {"id": dep_id}, "litellm_params": litellm_params})
+
+    def model_delete(self, dep_id: str) -> None:
+        self._call("POST", "/model/delete", {"id": dep_id})
+
     def router_settings(self) -> Dict[str, Any]:
         """Best effort: the routing and retry settings in effect. An empty dict if the proxy does not say."""
         try:

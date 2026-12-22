@@ -81,7 +81,38 @@ class FakeProxy(FakeHTTP):
         self.chat_status = {}
         self.chat_served_by = {}
         self.down_paths = set()
+        self.backend_keys = {}  # id -> api_key sent to /model/new; like the real proxy, /model/info never lists it
+        self.writes = []        # (path, body) of every model-management call
+        self.ignore_writes = False  # answer 200 but apply nothing (a change that never reaches the router)
+        self.on_chat = None     # called before a chat is answered, e.g. to change the pool mid-call
         super().__init__()
+
+    def _write(self, path, body):
+        self.writes.append((path, body))
+        if self.ignore_writes:
+            return 200, {}, {"message": "ok"}
+        dep_id = body.get("id") if path == "/model/delete" else body["model_info"].get("id")
+        same = [m for m in self.models if m["model_info"]["id"] == dep_id]
+        db = next((m for m in same if m["model_info"].get("db_model")), None)
+        if path == "/model/new":
+            if db:  # assumption: not verified against a real proxy
+                return 400, {}, {"error": "model id already exists"}
+            lp = dict(body["litellm_params"])
+            self.backend_keys[dep_id] = lp.pop("api_key", None)
+            # a database entry replaces a config.yaml entry with the same id (verified on a scratch proxy)
+            self.models = [m for m in self.models if m not in same]
+            self.models.append({"model_name": body["model_name"], "litellm_params": lp,
+                                "model_info": dict(body["model_info"], db_model=True)})
+            return 200, {}, {"model_id": dep_id}
+        if not db:
+            if path == "/model/update" and same:
+                return 400, {}, {"error": "Model in config. Store model in db via `/model/new`"}
+            return 400, {}, {"error": "not found in db"}
+        if path == "/model/update":
+            db["litellm_params"] = dict(db["litellm_params"], **body["litellm_params"])
+        else:
+            self.models.remove(db)
+        return 200, {}, {"message": "ok"}
 
     def handle(self, method, path, auth, body):
         if path in self.down_paths:
@@ -90,6 +121,8 @@ class FakeProxy(FakeHTTP):
             if auth != "Bearer " + TESTKEY:
                 return 401, {}, {"error": "bad key"}
             model = body["model"]
+            if self.on_chat:
+                self.on_chat(model)
             ids = [m["model_info"]["id"] for m in self.models]
             if model not in ids:
                 return 400, {}, {"error": "model not found"}
@@ -97,6 +130,8 @@ class FakeProxy(FakeHTTP):
             return st, {"x-litellm-model-id": self.chat_served_by.get(model, model)}, {"choices": [{"message": {"content": "OK"}}]}
         if auth != "Bearer " + ADMIN:
             return 401, {}, {"error": "bad key"}
+        if method == "POST" and path in ("/model/new", "/model/update", "/model/delete"):
+            return self._write(path, body)
         if path == "/model/info":
             return 200, {}, {"data": self.models}
         if path == "/router/settings":
@@ -135,7 +170,7 @@ class Env(unittest.TestCase):
                "state_dir": os.path.join(self.tmp, "state"), "groups": self.GROUPS,
                "hosts": {"host-a": {"api_base": self.eng_a.url + "/v1", "note": "first"},
                          "host-b": {"api_base": self.eng_b.url + "/v1"}},
-               "engine_timeout": 3, "proxy_timeout": 5, "chat_timeout": 10}
+               "engine_timeout": 3, "proxy_timeout": 5, "chat_timeout": 10, "verify_timeout": 0.3}
         raw.update(over)
         return config.parse(raw)
 

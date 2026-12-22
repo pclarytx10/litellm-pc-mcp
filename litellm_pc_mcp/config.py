@@ -36,9 +36,11 @@ class Config:
     test_key_file: Optional[str] = None
     hosts: Dict[str, Host] = field(default_factory=dict)
     groups: List[str] = field(default_factory=list)
+    group_aliases: Dict[str, str] = field(default_factory=dict)  # short name used in new deployment ids: <host>-<alias>
     engine_timeout: float = 5.0
     proxy_timeout: float = 15.0
     chat_timeout: float = 60.0
+    verify_timeout: float = 30.0  # how long a change may take to show up, and to pass its checks
 
     @property
     def tokens_path(self) -> str:
@@ -63,7 +65,7 @@ class Config:
 
 
 _KEYS = {"litellm_url", "admin_key_file", "state_dir", "listen_host", "listen_port", "test_key_file", "hosts", "groups",
-         "engine_timeout", "proxy_timeout", "chat_timeout"}
+         "group_aliases", "engine_timeout", "proxy_timeout", "chat_timeout", "verify_timeout"}
 _HOST_KEYS = {"api_base", "note", "api_key_file"}
 
 
@@ -107,11 +109,18 @@ def parse(raw: dict) -> Config:
     groups = raw.get("groups", [])
     if not isinstance(groups, list) or not all(isinstance(g, str) and g for g in groups):
         raise ConfigError("groups must be a list of group (model_name) strings")
+    aliases = raw.get("group_aliases", {})
+    if not isinstance(aliases, dict) or not all(isinstance(v, str) and NAME_RE.fullmatch(v) for v in aliases.values()):
+        raise ConfigError("group_aliases must map a group to a short name (lowercase letters, digits, . _ -)")
+    if set(aliases) - set(groups):
+        raise ConfigError("group_aliases names a group that is not in groups")
+    if len({aliases.get(g, g) for g in groups}) != len(set(groups)):
+        raise ConfigError("two groups have the same alias")
     port = raw.get("listen_port", 8091)
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
         raise ConfigError("listen_port must be 1-65535")
     nums = {}
-    for k, d in (("engine_timeout", 5.0), ("proxy_timeout", 15.0), ("chat_timeout", 60.0)):
+    for k, d in (("engine_timeout", 5.0), ("proxy_timeout", 15.0), ("chat_timeout", 60.0), ("verify_timeout", 30.0)):
         v = raw.get(k, d)
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 3600:
             raise ConfigError(f"{k} must be a number of seconds, greater than 0 and at most 3600")
@@ -126,6 +135,7 @@ def parse(raw: dict) -> Config:
         test_key_file=_path(tkf) if tkf else None,
         hosts=hosts,
         groups=list(dict.fromkeys(groups)),
+        group_aliases=dict(aliases),
         **nums,
     )
 

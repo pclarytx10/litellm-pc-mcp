@@ -69,10 +69,11 @@ def _write_private(path: str, data: Any, exclusive: bool = False) -> None:
 
 
 class Plan(NamedTuple):
-    write: Callable[[], None]
+    write: Optional[Callable[[], None]]  # None: already in the wanted state
     expect: Dict[str, Snap]   # touched id -> what it must look like afterwards (partial is fine)
     verify: List[str]         # ids that must serve after the change (engine check and pinned chat)
     actions: List[str]        # what will happen, for dry_run
+    info: Optional[Dict[str, Any]] = None  # added to the result
 
 
 class Changer:
@@ -184,6 +185,9 @@ class Changer:
         try:
             entries = self.proxy.model_info()
             plan = plan_fn(entries)
+            info = plan.info or {}
+            if plan.write is None:
+                return dict(info, ok=True, unchanged=True, actions=plan.actions, dry_run=dry_run)
             before = {}
             for i, expect in plan.expect.items():
                 m = find(entries, i)
@@ -196,10 +200,10 @@ class Changer:
                         raise ValueError(f"{i} is defined in config.yaml and cannot be changed through the API")
                     self._api_key(before[i])  # refuse up front what could not be rolled back
             if dry_run:
-                return {"ok": True, "dry_run": True, "actions": plan.actions}
+                return dict(info, ok=True, dry_run=True, actions=plan.actions)
             if plan.verify and self.cfg.test_key_file:
                 read_secret(self.cfg.test_key_file)
-            out: Dict[str, Any] = {"ok": False, "actions": plan.actions, "backup": self.backup(entries)}
+            out: Dict[str, Any] = dict(info, ok=False, actions=plan.actions, backup=self.backup(entries))
             after, error = None, None
             self._deleted = set()
             try:

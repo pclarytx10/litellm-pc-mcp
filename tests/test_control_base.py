@@ -101,6 +101,8 @@ class ControlWiringTests(Env):
     def test_denied_control_call_is_audited(self):
         r = self.rpc("tools/call", {"name": "do_change", "arguments": {"weight": 1}}, scope="read")
         self.assertIn("error", r)
+        names = [t["name"] for t in self.rpc("tools/list", scope="read")["result"]["tools"]]
+        self.assertNotIn("restore_backup", names)
         e = self.app.audit.tail()[0]
         self.assertEqual((e["token"], e["tool"], e["result"]), ("tester", "do_change", "denied: read-only token"))
 

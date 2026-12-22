@@ -40,6 +40,7 @@ class Config:
     engine_timeout: float = 5.0
     proxy_timeout: float = 15.0
     chat_timeout: float = 60.0
+    verify_timeout: float = 30.0  # how long a change may take to show up, and to pass its checks
 
     @property
     def tokens_path(self) -> str:
@@ -64,7 +65,7 @@ class Config:
 
 
 _KEYS = {"litellm_url", "admin_key_file", "state_dir", "listen_host", "listen_port", "test_key_file", "hosts", "groups",
-         "group_aliases", "engine_timeout", "proxy_timeout", "chat_timeout"}
+         "group_aliases", "engine_timeout", "proxy_timeout", "chat_timeout", "verify_timeout"}
 _HOST_KEYS = {"api_base", "note", "api_key_file"}
 
 
@@ -119,7 +120,7 @@ def parse(raw: dict) -> Config:
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
         raise ConfigError("listen_port must be 1-65535")
     nums = {}
-    for k, d in (("engine_timeout", 5.0), ("proxy_timeout", 15.0), ("chat_timeout", 60.0)):
+    for k, d in (("engine_timeout", 5.0), ("proxy_timeout", 15.0), ("chat_timeout", 60.0), ("verify_timeout", 30.0)):
         v = raw.get(k, d)
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 3600:
             raise ConfigError(f"{k} must be a number of seconds, greater than 0 and at most 3600")

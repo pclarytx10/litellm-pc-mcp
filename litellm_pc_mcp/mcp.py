@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 from . import __version__, pool
 from .audit import Audit, redact
+from .changes import Changer
 from .config import Config, ConfigError
 from .litellm_api import EngineError, Proxy, ProxyError
 
@@ -31,7 +32,7 @@ def validate(tool: Tool, args: Any) -> Dict[str, Any]:
     for k in tool.required:
         if k not in args:
             raise ValueError(f"missing argument: {k}")
-    types = {"string": str, "integer": int, "boolean": bool, "number": (int, float)}
+    types = {"string": str, "integer": int, "boolean": bool, "number": (int, float), "array": list}
     for k, v in args.items():
         p = tool.properties[k]
         t = p["type"]
@@ -45,12 +46,15 @@ def validate(tool: Tool, args: Any) -> Dict[str, Any]:
             raise ValueError(f"{k} must be between {p.get('minimum')} and {p.get('maximum')}")
         if t == "string" and len(v) > p.get("maxLength", 200):
             raise ValueError(f"{k} is too long")
+        if t == "array" and (len(v) > p.get("maxItems", 50) or not all(isinstance(x, str) and len(x) <= 200 for x in v)):
+            raise ValueError(f"{k} must be a short list of strings")
     return args
 
 
 class App:
     def __init__(self, cfg: Config, proxy: Proxy, audit: Audit):
         self.cfg, self.proxy, self.audit = cfg, proxy, audit
+        self.changes = Changer(cfg, proxy)
 
 
 def _t(name, fn, desc, props=None, required=None, scope="read", **ann):
@@ -84,11 +88,17 @@ TOOLS: List[Tool] = [
     _t("get_audit_log", lambda a, g: {"entries": a.audit.tail(g.get("limit", 50), g.get("tool"), g.get("token"))},
        "Recent audited calls (control calls and rejected logins), newest first: time, token name, tool, arguments, result.",
        {"limit": {"type": "integer", "minimum": 1, "maximum": 200}, "tool": {"type": "string"}, "token": {"type": "string"}}),
+    _control("restore_backup", lambda a, g: a.changes.restore_backup(g["backup"], g["ids"], g.get("dry_run", False)),
+             "Put only the named deployments back to how they were in a backup taken before an earlier change. Refuses if any of them "
+             "changed since this tool last wrote it. The result's ok is false if the restore failed; read 'rollback'.",
+             {"backup": {"type": "string", "description": "Backup name, as returned by the change."},
+              "ids": {"type": "array", "items": {"type": "string"}, "description": "Deployment ids to restore."}},
+             ["backup", "ids"], destructive=True),
 ]
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 
 INSTRUCTIONS = (
-    "Manage which engines and models are in a LiteLLM proxy's pools. This version is read-only: look at the pool (get_pool), one deployment "
+    "Manage which engines and models are in a LiteLLM proxy's pools. The only change available so far is restore_backup. Look at the pool (get_pool), one deployment "
     "(get_deployment), the host registry (list_hosts) and verify it (check_pool). Weights are configured values; for live health and traffic "
     "use hermes-stats-dash. Deployment ids (model_info.id) are the stable names for deployments. Never ask for or expect credentials: none "
     "are ever returned.")
@@ -148,6 +158,7 @@ def handle(app: App, msg: Any, token_name: str, scope: str) -> Optional[Dict[str
             print(f"tool {name} failed: {type(e).__name__}", file=sys.stderr)
             bad, res = True, {"error": "internal error"}
         if tool.scope == "control":
-            app.audit.write(token=token_name, tool=name, args=redact(args), result="error: " + res["error"] if bad else "ok")
+            app.audit.write(token=token_name, tool=name, args=redact(args), result="error: " + res["error"] if bad else
+                            "failed: " + str(res.get("error")) if isinstance(res, dict) and res.get("ok") is False else "ok")
         return ok({"content": [{"type": "text", "text": json.dumps(res, indent=1, default=str)}], "isError": bad})
     return err(-32601, "method not found")

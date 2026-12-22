@@ -83,10 +83,14 @@ class FakeProxy(FakeHTTP):
         self.down_paths = set()
         self.backend_keys = {}  # id -> api_key sent to /model/new; like the real proxy, /model/info never lists it
         self.writes = []        # (path, body) of every model-management call
+        self.ignore_writes = False  # answer 200 but apply nothing (a change that never reaches the router)
+        self.on_chat = None     # called before a chat is answered, e.g. to change the pool mid-call
         super().__init__()
 
     def _write(self, path, body):
         self.writes.append((path, body))
+        if self.ignore_writes:
+            return 200, {}, {"message": "ok"}
         dep_id = body.get("id") if path == "/model/delete" else body["model_info"].get("id")
         same = [m for m in self.models if m["model_info"]["id"] == dep_id]
         db = next((m for m in same if m["model_info"].get("db_model")), None)
@@ -117,6 +121,8 @@ class FakeProxy(FakeHTTP):
             if auth != "Bearer " + TESTKEY:
                 return 401, {}, {"error": "bad key"}
             model = body["model"]
+            if self.on_chat:
+                self.on_chat(model)
             ids = [m["model_info"]["id"] for m in self.models]
             if model not in ids:
                 return 400, {}, {"error": "model not found"}
@@ -164,7 +170,7 @@ class Env(unittest.TestCase):
                "state_dir": os.path.join(self.tmp, "state"), "groups": self.GROUPS,
                "hosts": {"host-a": {"api_base": self.eng_a.url + "/v1", "note": "first"},
                          "host-b": {"api_base": self.eng_b.url + "/v1"}},
-               "engine_timeout": 3, "proxy_timeout": 5, "chat_timeout": 10}
+               "engine_timeout": 3, "proxy_timeout": 5, "chat_timeout": 10, "verify_timeout": 0.3}
         raw.update(over)
         return config.parse(raw)
 

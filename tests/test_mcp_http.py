@@ -33,7 +33,7 @@ class McpHandleTests(Env):
     def test_initialize_ping_list_notification(self):
         r = mcp.handle(self.app, rpc("initialize", {"protocolVersion": "2025-06-18"}), "t", "read")
         self.assertEqual(r["result"]["protocolVersion"], "2025-06-18")
-        self.assertIn("read-only", r["result"]["instructions"])
+        self.assertIn("get_pool", r["result"]["instructions"])
         self.assertEqual(mcp.handle(self.app, rpc("ping"), "t", "read")["result"], {})
         names = [t["name"] for t in mcp.handle(self.app, rpc("tools/list"), "t", "read")["result"]["tools"]]
         self.assertEqual(names, ["get_pool", "get_deployment", "list_hosts", "check_pool", "get_audit_log"])

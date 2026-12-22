@@ -1,14 +1,14 @@
 # litellm-pc-mcp
 
-A small, server-side MCP tool that lets an agent look at, and (in later versions) change, which engines and models are in a [LiteLLM](https://github.com/BerriAI/litellm) proxy's pools, safely. It is the fleet and pool layer that [inference-control](https://github.com/pclarytx10/inference-control) lists as planned: inference-control controls one inference box; this tool controls how the LiteLLM proxy routes to those boxes.
+A small, server-side MCP tool that lets an agent look at and change which engines and models are in a [LiteLLM](https://github.com/BerriAI/litellm) proxy's pools, safely. It is the fleet and pool layer that [inference-control](https://github.com/pclarytx10/inference-control) lists as planned: inference-control controls one inference box; this tool controls how the LiteLLM proxy routes to those boxes.
 
-Status: **version 0.1, read-only.** Control tools (add, remove, re-weight, drain, restore, rollback) come next; see [docs/litellm-pc-mcp-project-plan.md](docs/litellm-pc-mcp-project-plan.md).
+Status: **version 0.2.** Read and control tools are built and unit-tested against a fake proxy; the control tools have not yet been run against a real one (see Testing). See [docs/litellm-pc-mcp-project-plan.md](docs/litellm-pc-mcp-project-plan.md).
 
 ## Why not use LiteLLM's API directly, or a general LiteLLM MCP?
 
 - **The admin credential stays on the server.** LiteLLM's model API needs a proxy-admin key, which also controls keys, teams and spend. The agent gets only a revocable `read` or `control` token.
 - **Small, typed surface.** A handful of tools, not the whole admin API.
-- **Safety is enforced by the server, not by the agent's discipline.** Deployments may only point at hosts in a registry; groups are allow-listed; every control call is audited. Later versions add the engine check before adding, a refusal to empty a pool, scoped backup and rollback.
+- **Safety is enforced by the server, not by the agent's discipline.** Deployments may only point at hosts in a registry; groups are allow-listed; every control call is audited. It checks the engine before adding, refuses to empty a pool by accident, backs up before every change, verifies it and rolls back what it touched if it fails.
 - **Monitoring is not part of this.** [hermes-stats-dash](https://github.com/pclarytx10/hermes-stats-dash) already shows live health, cooldowns and routing history. This tool reports *configured* pool state and verifies it.
 
 ## Requirements
@@ -16,7 +16,7 @@ Status: **version 0.1, read-only.** Control tools (add, remove, re-weight, drain
 - Python 3.9 or newer, standard library only. Runs as a normal user, next to the proxy.
 - LiteLLM with `store_model_in_db: true` and its deployments stored in the database. Models defined in `config.yaml` can be listed but never changed through the proxy's API. Tested on LiteLLM 1.113.1. See the plan for the migration and for the API behaviors this relies on.
 
-## Tools (read-only version)
+## Read tools
 
 | Tool | What it does |
 |---|---|
@@ -25,6 +25,22 @@ Status: **version 0.1, read-only.** Control tools (add, remove, re-weight, drain
 | `list_hosts` | The host registry, who uses each host, deployments whose `api_base` is not registered, and the managed groups |
 | `check_pool` | Verify, changing nothing: each engine is asked directly whether it serves the declared model; with a test key, one tiny chat pinned to each deployment (`model` = its `model_info.id`) must come back from that deployment |
 | `get_audit_log` | Recent audited calls (control calls and rejected logins) |
+
+## Control tools
+
+Only a `control` token sees or can call these. All accept `dry_run`, which returns the plan, what is left of the group, session-affinity effects and a post-swap checklist, and changes nothing.
+
+| Tool | What it does |
+|---|---|
+| `add_deployment` | Checks the engine serves `served_model`, adds at weight 0 by default, verifies. A retry does not create a duplicate |
+| `set_weight` | Changes a weight. Refuses to leave every deployment in a group at 0 |
+| `drain`, `restore` | Weight to 0 and back, remembering the old weight. In-flight requests are not interrupted or reported |
+| `remove_deployment` | Removes one. The last in a group needs `confirm_outage: true` |
+| `restore_backup` | Puts named deployments back as a backup had them, only if nobody else changed them since |
+
+Every change is made one at a time: export to `state_dir/backups` (without credentials), write, wait for the proxy to show it, verify (engine check and a chat pinned to the deployment), and on failure restore only what the call touched. If someone else changed a deployment meanwhile, nothing is overwritten and the fields that differ are reported. Deployments defined in `config.yaml`, or on an unregistered `api_base`, are refused. Settings are limited to weight, concurrency, timeouts, token limits and capability flags; `api_base` and the backend key come from the host registry.
+
+Deployment ids are `<host>-<group>`; set `group_aliases` (for example `{"model-a": "a"}`) to use a short name instead. Optional settings: `verify_timeout` (seconds, default 30), `control_calls_per_minute` (per token, default 20, dry runs included).
 
 No tool ever returns a key. Output is built from a whitelist of fields, and the audit log redacts credential-shaped values.
 
@@ -58,10 +74,20 @@ Tokens are shown once and stored as a hash in `tokens.json` (mode 600). `--list-
 | `litellm_pc_mcp/config.py` | Config parsing and validation, key-file rules |
 | `litellm_pc_mcp/litellm_api.py` | Clients for the proxy and for an engine's `/models` |
 | `litellm_pc_mcp/pool.py` | `get_pool`, `get_deployment`, `list_hosts`, `check_pool` |
+| `litellm_pc_mcp/control.py`, `catalog.py` | The control tools and the settings they accept |
+| `litellm_pc_mcp/changes.py`, `impact.py` | Backup, verify, scoped rollback; what a change will do |
 | `litellm_pc_mcp/mcp.py` | Tool registry, argument validation, scope checks, JSON-RPC |
 | `litellm_pc_mcp/tokens.py`, `audit.py` | Scoped tokens, JSON-lines audit log with redaction |
 | `litellm_pc_mcp/server.py` | HTTP front end (`POST /mcp`, `GET /health`) and token commands |
 | `tests/` | Unit tests against a fake proxy and fake engines: `python3 -m unittest discover -s tests -t .` |
+
+## Testing
+
+The unit tests use a fake proxy, so they prove the tool's logic, not LiteLLM's behaviour. Before using the control tools on a proxy, and after upgrading it, run the integration and concurrency scenarios on a scratch proxy (never production); the header of `tests/scratch.py` says what it needs:
+
+```bash
+LPM_SCRATCH_CONFIG=~/scratch/config.json LPM_SCRATCH_MODEL=<model id> python3 -m unittest -v tests.scratch
+```
 
 ## Security notes
 

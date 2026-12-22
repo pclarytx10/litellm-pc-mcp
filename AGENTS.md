@@ -18,7 +18,19 @@ Read this before touching a machine. It is a procedure with stops, not a script 
 2. **[ASK]** Create the state directory (`~/litellm-pc-mcp`, mode 700), `config.json` from `config.example.json` with the real registry and groups, and the key file(s) (mode 600). The human supplies or approves where the admin key comes from.
 3. `python3 -m litellm_pc_mcp --check-config`. Fix what it reports.
 4. **[ASK]** Run in the foreground first, call `check_pool` and `get_pool`, then install a service unit.
-5. Tokens: `read` for agents that only look, `control` only where changes are intended (control tools arrive in a later version).
+5. Tokens: `read` for agents that only look, `control` only where changes are intended, and only after the transport question below is settled.
+6. **[ASK]** Before the first control token: the service speaks plain HTTP. Either the human confirms the network is trusted, or TLS goes in front.
+7. **[ASK]** Before the first change on a production proxy: run the scratch-proxy tests (`tests/scratch.py`), configure a `test_key_file` (without it a change is only "not confirmed"), and set `group_aliases` to match existing deployment ids.
+
+## Changing the pool
+
+1. Read `get_pool`, then call the tool with `dry_run: true`. Show the human the `actions`, `group_after`, `session_affinity` and `post_swap_checklist`.
+2. **[ASK]** before the real call. A single-deployment group means a client-visible outage.
+3. **[NEVER]** pass `confirm_outage: true` unless the human agreed to that outage.
+4. A swap: `add_deployment` (weight 0) → `drain` the old one (after raising the new one with `set_weight`) → wait for in-flight requests (the tool cannot see them) → `remove_deployment`. A host switching model in place has the same id: `remove_deployment` first, then `add_deployment`.
+5. Read the result. `ok: false` with `rollback.status` `done` or `nothing to undo`: report and stop. `stopped` or `failed`: **do not retry**; show the human the differences and the backup name.
+6. `verification.status: "not confirmed"` is not success: no pinned chat was sent. Report it.
+7. Work through `post_swap_checklist` with the human.
 
 ## Verify
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
@@ -38,7 +39,9 @@ def validate(tool: Tool, args: Any) -> Dict[str, Any]:
             raise ValueError(f"{k} must be a {t}")
         if "enum" in p and v not in p["enum"]:
             raise ValueError(f"{k} must be one of: " + ", ".join(p["enum"]))
-        if t == "integer" and not p.get("minimum", -10**9) <= v <= p.get("maximum", 10**9):
+        if t == "number" and not math.isfinite(v):
+            raise ValueError(f"{k} must be a finite number")
+        if t in ("integer", "number") and not p.get("minimum", -10**9) <= v <= p.get("maximum", 10**9):
             raise ValueError(f"{k} must be between {p.get('minimum')} and {p.get('maximum')}")
         if t == "string" and len(v) > p.get("maxLength", 200):
             raise ValueError(f"{k} is too long")
@@ -52,6 +55,12 @@ class App:
 
 def _t(name, fn, desc, props=None, required=None, scope="read", **ann):
     return Tool(name, scope, fn, desc, props or {}, required or [], ann)
+
+
+def _control(name, fn, desc, props=None, required=None, destructive=False):
+    """A tool that changes the pool: control tokens only, audited, and always offers dry_run."""
+    props = dict(props or {}, dry_run={"type": "boolean", "description": "Return the plan and change nothing."})
+    return _t(name, fn, desc, props, required, scope="control", destructiveHint=destructive)
 
 
 TOOLS: List[Tool] = [
@@ -126,6 +135,7 @@ def handle(app: App, msg: Any, token_name: str, scope: str) -> Optional[Dict[str
         if tool is None:
             return err(-32602, "unknown tool")
         if tool.scope == "control" and scope != "control":
+            app.audit.write(token=token_name, tool=name, args=redact(args), result="denied: read-only token")
             return err(-32602, "this token is read-only")
         bad, res = False, None
         try:

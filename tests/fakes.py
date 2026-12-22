@@ -81,7 +81,34 @@ class FakeProxy(FakeHTTP):
         self.chat_status = {}
         self.chat_served_by = {}
         self.down_paths = set()
+        self.backend_keys = {}  # id -> api_key sent to /model/new; like the real proxy, /model/info never lists it
+        self.writes = []        # (path, body) of every model-management call
         super().__init__()
+
+    def _write(self, path, body):
+        self.writes.append((path, body))
+        dep_id = body.get("id") if path == "/model/delete" else body["model_info"].get("id")
+        same = [m for m in self.models if m["model_info"]["id"] == dep_id]
+        db = next((m for m in same if m["model_info"].get("db_model")), None)
+        if path == "/model/new":
+            if db:  # assumption: not verified against a real proxy
+                return 400, {}, {"error": "model id already exists"}
+            lp = dict(body["litellm_params"])
+            self.backend_keys[dep_id] = lp.pop("api_key", None)
+            # a database entry replaces a config.yaml entry with the same id (verified on a scratch proxy)
+            self.models = [m for m in self.models if m not in same]
+            self.models.append({"model_name": body["model_name"], "litellm_params": lp,
+                                "model_info": dict(body["model_info"], db_model=True)})
+            return 200, {}, {"model_id": dep_id}
+        if not db:
+            if path == "/model/update" and same:
+                return 400, {}, {"error": "Model in config. Store model in db via `/model/new`"}
+            return 400, {}, {"error": "not found in db"}
+        if path == "/model/update":
+            db["litellm_params"] = dict(db["litellm_params"], **body["litellm_params"])
+        else:
+            self.models.remove(db)
+        return 200, {}, {"message": "ok"}
 
     def handle(self, method, path, auth, body):
         if path in self.down_paths:
@@ -97,6 +124,8 @@ class FakeProxy(FakeHTTP):
             return st, {"x-litellm-model-id": self.chat_served_by.get(model, model)}, {"choices": [{"message": {"content": "OK"}}]}
         if auth != "Bearer " + ADMIN:
             return 401, {}, {"error": "bad key"}
+        if method == "POST" and path in ("/model/new", "/model/update", "/model/delete"):
+            return self._write(path, body)
         if path == "/model/info":
             return 200, {}, {"data": self.models}
         if path == "/router/settings":

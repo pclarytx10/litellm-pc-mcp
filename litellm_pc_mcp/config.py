@@ -40,6 +40,7 @@ class Config:
     engine_timeout: float = 5.0
     proxy_timeout: float = 15.0
     chat_timeout: float = 60.0
+    control_calls_per_minute: int = 20  # per token, dry runs included
     verify_timeout: float = 30.0  # how long a change may take to show up, and to pass its checks
 
     @property
@@ -65,7 +66,7 @@ class Config:
 
 
 _KEYS = {"litellm_url", "admin_key_file", "state_dir", "listen_host", "listen_port", "test_key_file", "hosts", "groups",
-         "group_aliases", "engine_timeout", "proxy_timeout", "chat_timeout", "verify_timeout"}
+         "group_aliases", "engine_timeout", "proxy_timeout", "chat_timeout", "verify_timeout", "control_calls_per_minute"}
 _HOST_KEYS = {"api_base", "note", "api_key_file"}
 
 
@@ -125,6 +126,9 @@ def parse(raw: dict) -> Config:
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 3600:
             raise ConfigError(f"{k} must be a number of seconds, greater than 0 and at most 3600")
         nums[k] = float(v)
+    rate = raw.get("control_calls_per_minute", 20)
+    if not isinstance(rate, int) or isinstance(rate, bool) or not 1 <= rate <= 600:
+        raise ConfigError("control_calls_per_minute must be 1-600")
     tkf = raw.get("test_key_file")
     return Config(
         litellm_url=_url(raw["litellm_url"], "litellm_url"),
@@ -136,6 +140,7 @@ def parse(raw: dict) -> Config:
         hosts=hosts,
         groups=list(dict.fromkeys(groups)),
         group_aliases=dict(aliases),
+        control_calls_per_minute=rate,
         **nums,
     )
 

@@ -56,6 +56,28 @@ class AddTests(ControlEnv):
         self.assertEqual(self.add()["rollback"]["status"], "done")
         self.assertEqual(self.ids(), ["host-b-grp"])
 
+    def test_control_calls_are_rate_limited_per_token(self):
+        app = mcp.App(self.make_cfg(control_calls_per_minute=2), self.proxy, Audit(self.cfg.audit_path))
+
+        def call(token):
+            return mcp.handle(app, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                    "params": {"name": "add_deployment", "arguments": dict(NEW, dry_run=True)}}, token, "control")
+
+        self.assertIn("result", call("one"))
+        self.assertIn("result", call("one"))
+        self.assertIn("too many", call("one")["error"]["message"])
+        self.assertEqual(app.audit.tail()[0]["result"], "denied: rate limit")
+        self.assertIn("result", call("two"))
+
+    def test_audit_has_no_secret(self):
+        app = mcp.App(self.cfg, self.proxy, Audit(self.cfg.audit_path))
+        mcp.handle(app, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "add_deployment", "arguments": dict(NEW, api_key="sk-should-not-be-logged")}}, "tester", "control")
+        with open(self.cfg.audit_path) as f:
+            text = f.read()
+        self.assertNotIn("sk-should-not-be-logged", text)
+        self.assertIn("<redacted>", text)
+
     def test_through_mcp(self):
         app = mcp.App(self.cfg, self.proxy, Audit(self.cfg.audit_path))
         r = mcp.handle(app, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",

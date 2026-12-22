@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import math
 import sys
+import threading
+import time
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 from . import __version__, catalog, control, pool
@@ -55,6 +57,16 @@ class App:
     def __init__(self, cfg: Config, proxy: Proxy, audit: Audit):
         self.cfg, self.proxy, self.audit = cfg, proxy, audit
         self.changes = Changer(cfg, proxy)
+        self._calls: Dict[str, List[float]] = {}
+        self._calls_lock = threading.Lock()
+
+    def allow_control(self, token: str) -> bool:
+        now = time.monotonic()
+        with self._calls_lock:
+            recent = [t for t in self._calls.get(token, []) if now - t < 60]
+            ok = len(recent) < self.cfg.control_calls_per_minute
+            self._calls[token] = recent + [now] if ok else recent
+        return ok
 
 
 def _t(name, fn, desc, props=None, required=None, scope="read", **ann):
@@ -166,6 +178,9 @@ def handle(app: App, msg: Any, token_name: str, scope: str) -> Optional[Dict[str
         if tool.scope == "control" and scope != "control":
             app.audit.write(token=token_name, tool=name, args=redact(args), result="denied: read-only token")
             return err(-32602, "this token is read-only")
+        if tool.scope == "control" and not app.allow_control(token_name):
+            app.audit.write(token=token_name, tool=name, args=redact(args), result="denied: rate limit")
+            return err(-32000, "too many control calls; wait a minute")
         bad, res = False, None
         try:
             res = tool.fn(app, validate(tool, args))

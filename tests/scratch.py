@@ -3,8 +3,8 @@
     LPM_SCRATCH_CONFIG=~/scratch/config.json LPM_SCRATCH_MODEL=<model id> python3 -m unittest -v tests.scratch
 
 The scratch config needs: a second proxy with its own empty database and store_model_in_db on; a test_key_file; its own
-state_dir; groups starting with "zz_" (the first is used); two hosts that both serve the model (one engine under two
-addresses will do). Every test adds its own deployments and deletes everything in the group afterwards."""
+state_dir; groups starting with "zz_" (the first is used); two hosts (one engine under two addresses will do). If the
+hosts serve different models, set LPM_SCRATCH_MODEL to "host-a=model,host-b=other". Every test adds its own deployments and deletes everything in the group afterwards."""
 import os
 import unittest
 
@@ -15,6 +15,11 @@ from litellm_pc_mcp.litellm_api import Proxy, ProxyError
 
 class Scenarios:
     """Needs self.cfg, self.proxy and self.model; mixed into a TestCase."""
+
+    def model_for(self, host):
+        if "=" not in self.model:
+            return self.model
+        return dict(x.split("=", 1) for x in self.model.split(","))[host]
 
     def start(self):
         self.group = self.cfg.groups[0]
@@ -38,7 +43,7 @@ class Scenarios:
             self.proxy.model_delete(dep_id)
 
     def add(self, host, weight):
-        out = control.add_deployment(self.cfg, self.ch, {"group": self.group, "host": host, "served_model": self.model,
+        out = control.add_deployment(self.cfg, self.ch, {"group": self.group, "host": host, "served_model": self.model_for(host),
                                                          "weight": weight, "supports_reasoning": True, "max_input_tokens": 1000})
         self.assertTrue(out["ok"], out)
         self.assertEqual(out["verification"]["status"], "ok", out)  # "ok" means a pinned chat was answered by it
@@ -52,7 +57,7 @@ class Scenarios:
     def test_proxy_refuses_a_duplicate_id(self):
         self.start()
         with self.assertRaises(ProxyError):
-            self.proxy.model_new(self.group, {"model": "openai/" + self.model, "api_base": self.cfg.hosts[self.host_a].api_base,
+            self.proxy.model_new(self.group, {"model": "openai/" + self.model_for(self.host_a), "api_base": self.cfg.hosts[self.host_a].api_base,
                                               "api_key": "none"}, {"id": self.a})
 
     def test_reweight_keeps_other_params_and_drain_restores(self):
@@ -106,10 +111,10 @@ class Scenarios:
             raise ProxyError("unreachable", "simulated timeout")
 
         self.proxy.model_new = times_out
-        out = control.add_deployment(self.cfg, self.ch, {"group": self.group, "host": host, "served_model": self.model})
+        out = control.add_deployment(self.cfg, self.ch, {"group": self.group, "host": host, "served_model": self.model_for(host)})
         self.proxy.model_new = real
         self.assertFalse(out["ok"], out)
-        control.add_deployment(self.cfg, self.ch, {"group": self.group, "host": host, "served_model": self.model})
+        control.add_deployment(self.cfg, self.ch, {"group": self.group, "host": host, "served_model": self.model_for(host)})
         ids = [m["model_info"]["id"] for m in self.proxy.model_info() if m["model_name"] == self.group]
         self.assertEqual(sorted(ids), sorted([self.a, self.b]))
 

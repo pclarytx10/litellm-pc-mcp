@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
-from . import catalog, pool
+from . import catalog, impact, pool
 from .config import Config, ConfigError, read_secret
 from .litellm_api import Proxy, ProxyError
 
@@ -204,7 +204,8 @@ class Changer:
             plan = plan_fn(entries)
             info = plan.info or {}
             if plan.write is None:
-                return dict(info, ok=True, unchanged=True, actions=plan.actions, dry_run=dry_run)
+                return dict(info, ok=True, unchanged=True, actions=plan.actions, dry_run=dry_run, post_swap_checklist=[])
+            info = dict(info, **impact.describe(self.proxy, entries, plan.expect))
             before = {}
             for i, expect in plan.expect.items():
                 m = find(entries, i)

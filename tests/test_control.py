@@ -119,5 +119,25 @@ class WeightTests(ControlEnv):
         self.assertEqual(self.ids(), ["b"])
 
 
+class ImpactTests(ControlEnv):
+    def test_dry_run_says_what_happens(self):
+        out = control.remove_deployment(self.cfg, self.ch, "host-b-grp", dry_run=True)
+        self.assertEqual(out["group_after"], {"grp": {"deployments": 0, "active": 0, "empty": True}})
+        self.assertIn("re-process", out["session_affinity"])
+        self.assertIn("hermes-stats-dash", out["post_swap_checklist"][0]["item"])
+        self.assertEqual(self.proxy_srv.writes, [])
+
+    def test_weight_change_between_same_model_needs_nothing(self):
+        self.load(entry("a", "grp", self.eng_a.url + "/v1", weight=3), entry("b", "grp", self.eng_b.url + "/v1", weight=10))
+        out = control.set_weight(self.cfg, self.ch, "a", 5)
+        self.assertEqual((out["post_swap_checklist"], out["session_affinity"]), ([], None))
+        self.assertEqual(out["group_after"]["grp"]["active"], 2)
+
+    def test_add_is_on_the_checklist(self):
+        out = control.add_deployment(self.cfg, self.ch, NEW, dry_run=True)
+        self.assertEqual(out["group_after"]["grp"], {"deployments": 2, "active": 1, "empty": False})
+        self.assertEqual(len(out["post_swap_checklist"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

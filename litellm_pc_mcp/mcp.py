@@ -94,6 +94,19 @@ TOOLS: List[Tool] = [
              "verifies with a pinned chat and rolls back on failure. weight defaults to 0 (no traffic). The id is host plus group alias, "
              "so a retry does not create a duplicate. Pass the capability flags and token limits the model has; they are not guessed.",
              catalog.PROPERTIES, list(catalog.REQUIRED)),
+    _control("set_weight", lambda a, g: control.set_weight(a.cfg, a.changes, g["id"], g["weight"], g.get("dry_run", False)),
+             "Change a deployment's routing weight, then verify it (if above 0). Refuses to leave every deployment in the group at 0.",
+             {"id": {"type": "string"}, "weight": catalog.PROPERTIES["weight"]}, ["id", "weight"]),
+    _control("drain", lambda a, g: control.drain(a.cfg, a.changes, g["id"], g.get("dry_run", False)),
+             "Set weight to 0 and remember the old weight for restore. Requests in flight are not interrupted and are not reported. "
+             "Refuses to leave every deployment in the group at 0.", {"id": {"type": "string"}}, ["id"]),
+    _control("restore", lambda a, g: control.restore(a.cfg, a.changes, g["id"], g.get("dry_run", False)),
+             "Give a drained deployment its previous weight back, and verify it.", {"id": {"type": "string"}}, ["id"]),
+    _control("remove_deployment",
+             lambda a, g: control.remove_deployment(a.cfg, a.changes, g["id"], g.get("confirm_outage", False), g.get("dry_run", False)),
+             "Remove a deployment from a managed group (a backup is taken first). Refuses to remove the last one unless "
+             "confirm_outage is true, which takes the group down.",
+             {"id": {"type": "string"}, "confirm_outage": {"type": "boolean"}}, ["id"], destructive=True),
     _control("restore_backup", lambda a, g: a.changes.restore_backup(g["backup"], g["ids"], g.get("dry_run", False)),
              "Put only the named deployments back to how they were in a backup taken before an earlier change. Refuses if any of them "
              "changed since this tool last wrote it. The result's ok is false if the restore failed; read 'rollback'.",
@@ -104,7 +117,7 @@ TOOLS: List[Tool] = [
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 
 INSTRUCTIONS = (
-    "Manage which engines and models are in a LiteLLM proxy's pools. The only change available so far is restore_backup. Look at the pool (get_pool), one deployment "
+    "Manage which engines and models are in a LiteLLM proxy's pools. Changes (add_deployment, set_weight, drain, restore, remove_deployment, restore_backup) need a control token; use dry_run first. Look at the pool (get_pool), one deployment "
     "(get_deployment), the host registry (list_hosts) and verify it (check_pool). Weights are configured values; for live health and traffic "
     "use hermes-stats-dash. Deployment ids (model_info.id) are the stable names for deployments. Never ask for or expect credentials: none "
     "are ever returned.")

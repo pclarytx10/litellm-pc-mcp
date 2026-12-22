@@ -64,5 +64,60 @@ class AddTests(ControlEnv):
         self.assertEqual(app.audit.tail()[0]["result"], "ok")
 
 
+class WeightTests(ControlEnv):
+    def setUp(self):
+        super().setUp()
+        self.load(entry("a", "grp", self.eng_a.url + "/v1", weight=3), entry("b", "grp", self.eng_b.url + "/v1", weight=10))
+
+    def test_set_weight(self):
+        self.assertTrue(control.set_weight(self.cfg, self.ch, "a", 7)["ok"])
+        self.assertEqual(self.weight("a"), 7)
+        self.assertTrue(control.set_weight(self.cfg, self.ch, "a", 7)["unchanged"])
+        control.set_weight(self.cfg, self.ch, "a", 0)
+        with self.assertRaisesRegex(ValueError, "every deployment"):
+            control.set_weight(self.cfg, self.ch, "b", 0)
+        with self.assertRaisesRegex(ValueError, "unknown deployment"):
+            control.set_weight(self.cfg, self.ch, "zz", 1)
+
+    def test_drain_and_restore(self):
+        self.assertTrue(control.drain(self.cfg, self.ch, "a", dry_run=True)["dry_run"])
+        self.assertEqual((self.weight("a"), self.ch.drained()), (3, {}))
+        self.assertTrue(control.drain(self.cfg, self.ch, "a")["ok"])
+        self.assertTrue(control.drain(self.cfg, self.ch, "a")["unchanged"])  # does not forget the old weight
+        self.assertEqual((self.weight("a"), self.ch.drained()), (0, {"a": 3}))
+        with self.assertRaisesRegex(ValueError, "every deployment"):
+            control.drain(self.cfg, self.ch, "b")
+        self.assertTrue(control.restore(self.cfg, self.ch, "a")["ok"])
+        self.assertEqual((self.weight("a"), self.ch.drained()), (3, {}))
+        with self.assertRaisesRegex(ValueError, "not drained by this tool"):
+            control.restore(self.cfg, self.ch, "a")
+
+    def test_drain_works_when_the_host_is_dead(self):
+        self.eng_a.status = 500
+        self.assertTrue(control.drain(self.cfg, self.ch, "a")["ok"])
+
+    def test_restore_refused_after_a_hand_edit(self):
+        control.drain(self.cfg, self.ch, "a")
+        self.proxy_srv.models[0]["litellm_params"]["weight"] = 2
+        with self.assertRaisesRegex(ValueError, "no longer drained"):
+            control.restore(self.cfg, self.ch, "a")
+
+    def test_drain_that_does_not_arrive_is_forgotten(self):
+        self.proxy_srv.ignore_writes = True
+        self.assertFalse(control.drain(self.cfg, self.ch, "a")["ok"])
+        self.assertEqual(self.ch.drained(), {})
+
+    def test_remove(self):
+        self.assertTrue(control.remove_deployment(self.cfg, self.ch, "a")["ok"])
+        with self.assertRaisesRegex(ValueError, "confirm_outage"):
+            control.remove_deployment(self.cfg, self.ch, "b")
+        self.assertIn("OUTAGE", control.remove_deployment(self.cfg, self.ch, "b", dry_run=True)["actions"][0])
+        out = control.remove_deployment(self.cfg, self.ch, "b", confirm_outage=True)
+        self.assertTrue(out["ok"])
+        self.assertEqual(self.ids(), [])
+        self.assertTrue(self.ch.restore_backup(out["backup"], ["b"])["ok"])
+        self.assertEqual(self.ids(), ["b"])
+
+
 if __name__ == "__main__":
     unittest.main()

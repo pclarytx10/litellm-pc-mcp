@@ -2,7 +2,7 @@
 
 A small, server-side MCP tool that lets an agent look at and change which engines and models are in a [LiteLLM](https://github.com/BerriAI/litellm) proxy's pools, safely. It is the fleet and pool layer that [inference-control](https://github.com/pclarytx10/inference-control) lists as planned: inference-control controls one inference box; this tool controls how the LiteLLM proxy routes to those boxes.
 
-Status: **version 0.2.** Read and control tools are built and unit-tested against a fake proxy; the control tools have not yet been run against a real one (see Testing). See [docs/litellm-pc-mcp-project-plan.md](docs/litellm-pc-mcp-project-plan.md).
+Status: **version 0.2.** Read and control tools are built, unit-tested against a fake proxy, and passed the integration and concurrency scenarios on a scratch LiteLLM 1.113.1 (see Testing). No control call has yet been made on a production proxy. See [docs/litellm-pc-mcp-project-plan.md](docs/litellm-pc-mcp-project-plan.md).
 
 ## Why not use LiteLLM's API directly, or a general LiteLLM MCP?
 

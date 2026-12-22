@@ -6,7 +6,7 @@ import math
 import sys
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
-from . import __version__, pool
+from . import __version__, catalog, control, pool
 from .audit import Audit, redact
 from .changes import Changer
 from .config import Config, ConfigError
@@ -88,6 +88,12 @@ TOOLS: List[Tool] = [
     _t("get_audit_log", lambda a, g: {"entries": a.audit.tail(g.get("limit", 50), g.get("tool"), g.get("token"))},
        "Recent audited calls (control calls and rejected logins), newest first: time, token name, tool, arguments, result.",
        {"limit": {"type": "integer", "minimum": 1, "maximum": 200}, "tool": {"type": "string"}, "token": {"type": "string"}}),
+    _control("add_deployment",
+             lambda a, g: control.add_deployment(a.cfg, a.changes, {k: v for k, v in g.items() if k != "dry_run"}, g.get("dry_run", False)),
+             "Add a deployment to a managed group on a registered host. First checks the engine really serves served_model, then adds, "
+             "verifies with a pinned chat and rolls back on failure. weight defaults to 0 (no traffic). The id is host plus group alias, "
+             "so a retry does not create a duplicate. Pass the capability flags and token limits the model has; they are not guessed.",
+             catalog.PROPERTIES, list(catalog.REQUIRED)),
     _control("restore_backup", lambda a, g: a.changes.restore_backup(g["backup"], g["ids"], g.get("dry_run", False)),
              "Put only the named deployments back to how they were in a backup taken before an earlier change. Refuses if any of them "
              "changed since this tool last wrote it. The result's ok is false if the restore failed; read 'rollback'.",

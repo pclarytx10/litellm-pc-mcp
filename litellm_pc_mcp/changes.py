@@ -82,6 +82,7 @@ class Changer:
         self._lock = threading.Lock()  # covers this process only; the state check covers other writers
         self._deleted: set = set()     # ids the current call deleted, so a half-done re-create is known to be ours
         self._state_path = os.path.join(cfg.state_dir, "last_written.json")
+        self._drained_path = os.path.join(cfg.state_dir, "drained.json")
 
     # -- backups and what this tool last wrote
 
@@ -102,13 +103,29 @@ class Changer:
             raise ValueError("no such backup, or it cannot be read")
 
     def last_written(self) -> Dict[str, Snap]:
+        return self._read_state(self._state_path)
+
+    def drained(self) -> Dict[str, float]:
+        """id -> the weight it had before drain."""
+        return self._read_state(self._drained_path)
+
+    def remember_drained(self, dep_id: str, weight: float) -> None:
+        _write_private(self._drained_path, dict(self.drained(), **{dep_id: weight}))
+
+    def forget_drained(self, dep_id: str) -> None:
+        d = self.drained()
+        if d.pop(dep_id, None) is not None:
+            _write_private(self._drained_path, d)
+
+    @staticmethod
+    def _read_state(path: str) -> Dict[str, Any]:
         try:
-            with open(self._state_path) as f:
+            with open(path) as f:
                 return json.load(f)
         except FileNotFoundError:
             return {}
         except (OSError, ValueError):
-            raise ConfigError("last_written.json cannot be read")
+            raise ConfigError(f"{os.path.basename(path)} cannot be read")
 
     def _record(self, states: Dict[str, Snap]) -> None:
         _write_private(self._state_path, dict(self.last_written(), **states))

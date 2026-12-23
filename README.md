@@ -66,7 +66,7 @@ Add the server to a client:
 claude mcp add --transport http litellm-pools http://<host>:8091/mcp --header "Authorization: Bearer <token>"
 ```
 
-Tokens are shown once and stored as a hash in `tokens.json` (mode 600). `--list-tokens`, `--revoke-token NAME`. A token's scope cannot be changed: revoke and make a new one. Claude Code keeps the token in plain text in `~/.claude.json`, and over plain `http` it crosses the network unencrypted, so use a trusted network or put TLS in front. Ten failed token attempts from one address lock it out for five minutes.
+Tokens are shown once and stored as a hash in `tokens.json` (mode 600). `--list-tokens`, `--revoke-token NAME`. A token's scope cannot be changed: revoke and make a new one. Claude Code keeps the token in plain text in `~/.claude.json`, and over plain `http` it crosses the network unencrypted, so use a trusted network or put TLS in front. A Tailscale network works: set `listen_host` to the server's Tailscale address and point clients at that same address. Native HTTPS is not built yet ([issue 2](https://github.com/pclarytx10/litellm-pc-mcp/issues/2)). Ten failed token attempts from one address lock it out for five minutes.
 
 ## Files
 

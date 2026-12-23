@@ -116,8 +116,8 @@ TOOLS: List[Tool] = [
              "Give a drained deployment its previous weight back, and verify it.", {"id": {"type": "string"}}, ["id"]),
     _control("remove_deployment",
              lambda a, g: control.remove_deployment(a.cfg, a.changes, g["id"], g.get("confirm_outage", False), g.get("dry_run", False)),
-             "Remove a deployment from a managed group (a backup is taken first). Refuses to remove the last one unless "
-             "confirm_outage is true, which takes the group down.",
+             "Remove a deployment from a managed group (a backup is taken first). Refuses to remove the last one, or the only one "
+             "with weight above 0, unless confirm_outage is true, which takes the group down.",
              {"id": {"type": "string"}, "confirm_outage": {"type": "boolean"}}, ["id"], destructive=True),
     _control("restore_backup", lambda a, g: a.changes.restore_backup(g["backup"], g["ids"], g.get("dry_run", False)),
              "Put only the named deployments back to how they were in a backup taken before an earlier change. Refuses if any of them "

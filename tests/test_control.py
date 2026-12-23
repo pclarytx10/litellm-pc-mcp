@@ -140,6 +140,19 @@ class WeightTests(ControlEnv):
         self.assertTrue(self.ch.restore_backup(out["backup"], ["b"])["ok"])
         self.assertEqual(self.ids(), ["b"])
 
+    def test_remove_the_only_active_one_needs_confirm(self):
+        control.set_weight(self.cfg, self.ch, "b", 0)
+        with self.assertRaisesRegex(ValueError, "only deployment with weight above 0"):
+            control.remove_deployment(self.cfg, self.ch, "a")
+        self.assertEqual(sorted(self.ids()), ["a", "b"])
+        self.assertIn("OUTAGE", control.remove_deployment(self.cfg, self.ch, "a", dry_run=True)["actions"][0])
+        self.assertTrue(control.remove_deployment(self.cfg, self.ch, "b")["ok"])  # the drained one is safe to remove
+
+    def test_remove_the_only_active_one_when_confirmed(self):
+        control.set_weight(self.cfg, self.ch, "b", 0)
+        self.assertTrue(control.remove_deployment(self.cfg, self.ch, "a", confirm_outage=True)["ok"])
+        self.assertEqual(self.ids(), ["b"])
+
 
 class ImpactTests(ControlEnv):
     def test_dry_run_says_what_happens(self):

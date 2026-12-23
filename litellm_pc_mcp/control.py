@@ -134,11 +134,15 @@ def remove_deployment(cfg: Config, changes: Changer, dep_id: str, confirm_outage
                       dry_run: bool = False) -> Dict[str, Any]:
     def plan(entries):
         snap = _managed(cfg, entries, dep_id)
-        left = len(_group(entries, snap["model_name"])) - 1
-        if not left and not confirm_outage and not dry_run:
-            raise ValueError(f"{dep_id} is the last deployment in {snap['model_name']}; pass confirm_outage=true to take the group down")
+        others = [d for i, d in _group(entries, snap["model_name"]).items() if i != dep_id]
+        left = len(others)
+        # an outage: nothing left, or this one takes traffic and all that stay are at weight 0
+        outage = not left or (_active(snap) and not any(_active(d) for d in others))
+        if outage and not confirm_outage and not dry_run:
+            why = "is the last deployment in" if not left else "is the only deployment with weight above 0 in"
+            raise ValueError(f"{dep_id} {why} {snap['model_name']}; pass confirm_outage=true to take the group down")
         action = f"{dep_id}: remove from {snap['model_name']}, leaving {left} deployment(s)"
-        if not left:
+        if outage:
             action += " (OUTAGE: needs confirm_outage=true)"
         return Plan(lambda: changes.proxy.model_delete(dep_id), {dep_id: None}, [], [action], {"id": dep_id})
 

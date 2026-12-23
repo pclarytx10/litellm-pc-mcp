@@ -35,7 +35,7 @@ Only a `control` token sees or can call these. All accept `dry_run`, which retur
 | `add_deployment` | Checks the engine serves `served_model`, adds at weight 0 by default, verifies. A retry does not create a duplicate |
 | `set_weight` | Changes a weight. Refuses to leave every deployment in a group at 0 |
 | `drain`, `restore` | Weight to 0 and back, remembering the old weight. In-flight requests are not interrupted or reported |
-| `remove_deployment` | Removes one. The last in a group needs `confirm_outage: true` |
+| `remove_deployment` | Removes one. The last in a group, or the only one with a weight above 0, needs `confirm_outage: true` |
 | `restore_backup` | Puts named deployments back as a backup had them, only if nobody else changed them since |
 
 Every change is made one at a time: export to `state_dir/backups` (without credentials), write, wait for the proxy to show it, verify (engine check and a chat pinned to the deployment), and on failure restore only what the call touched. If someone else changed a deployment meanwhile, nothing is overwritten and the fields that differ are reported. Deployments defined in `config.yaml`, or on an unregistered `api_base`, are refused. Settings are limited to weight, concurrency, timeouts, token limits and capability flags; `api_base` and the backend key come from the host registry.
